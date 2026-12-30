@@ -1,0 +1,135 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # the draft release, and the uploads to it
+
+jobs:
+  draft-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+              --draft --verify-tag --title "Test $GITHUB_REF_NAME" \
+              --notes "Release notes will be generated after all assets are uploaded."
+          fi
+
+  build:
+    needs: draft-release
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macOS, os: macos-latest, platform: "darwin/universal" }
+          - { name: Windows, os: ubuntu-latest, platform: "windows/amd64" }
+          - {
+              name: Linux,
+              os: ubuntu-latest,
+              platform: "linux/amd64,linux/arm64",
+            }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Install NSIS, for the Windows installers
+        if: matrix.name == 'Windows' && runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Build and upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: go tool mygo build -platform "${{ matrix.platform }}" -upload
+
+  finalize-release:
+    needs: build
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Render custom release notes and publish
+        run: |
+          set -euo pipefail
+
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          REPO="${GITHUB_REPOSITORY}"
+          BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
+
+          # 1. 读取已上传的实际资产名
+          ASSETS=$(gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[].name')
+
+          WIN_FILE=$(echo "$ASSETS" | grep -E 'setup.*amd64.*\.exe$' | head -n1 || true)
+          LINUX_FILE=$(echo "$ASSETS" | grep -E '_amd64\.deb$' | head -n1 || true)
+          MAC_FILE=$(echo "$ASSETS" | grep -E 'universal.*\.dmg$' | head -n1 || true)
+
+          if [ -z "$MAC_FILE" ]; then
+            MAC_FILE=$(echo "$ASSETS" | grep -E '\.dmg$' | head -n1 || true)
+          fi
+
+          [ -n "$WIN_FILE" ]   || echo "::warning::Windows amd64 setup exe not found"
+          [ -n "$LINUX_FILE" ] || echo "::warning::Linux amd64 deb not found"
+          [ -n "$MAC_FILE" ]   || echo "::warning::macOS universal dmg not found"
+
+          : > changelog-section.md
+          if [ -f "CHANGELOG.md" ]; then
+            VERSION_ESC=$(printf '%s' "$VERSION" | sed 's/\./\\./g')
+            awk -v ver="$VERSION_ESC" '
+              $0 ~ "^##+[[:space:]]+\\[?v?" ver "([^0-9.]|$)" { found=1; next }
+              found && /^##+[[:space:]]/ { exit }
+              found { print }
+            ' "CHANGELOG.md" > changelog-section.md
+          else
+            echo "::warning::CHANGELOG.md not found"
+          fi
+
+          # 2. 拼装自定义正文
+          {
+            echo "## 推荐下载链接"
+            if [ -n "$WIN_FILE" ]; then
+              echo "- Windows(amd64): [${WIN_FILE}](${BASE_URL}/${WIN_FILE})"
+            else
+              echo "- Windows(amd64): Not Found"
+            fi
+            if [ -n "$MAC_FILE" ]; then
+              echo "- MacOS(universal): [${MAC_FILE}](${BASE_URL}/${MAC_FILE})"
+            else
+              echo "- MacOS(universal): Not Found"
+            fi
+            if [ -n "$LINUX_FILE" ]; then
+              echo "- Linux(amd64 deb): [${LINUX_FILE}](${BASE_URL}/${LINUX_FILE})"
+            else
+              echo "- Linux(amd64 deb): Not Found"
+            fi
+            echo
+            echo "## 本次更新"
+          } > release-body.md
+
+          sed -i '/./,$!d' changelog-section.md
+          cat changelog-section.md >> release-body.md
+
+          echo "=== release-body.md ==="
+          cat release-body.md
+
+          # 3. 覆盖正文
+          gh release edit "$TAG" --repo "$REPO" --notes-file release-body.md
+
+          # 4. 如果当前还是 draft 则直接发布
+          IS_DRAFT=$(gh release view "$TAG" --repo "$REPO" --json isDraft -q '.isDraft')
+          if [ "$IS_DRAFT" = "true" ]; then
+            gh release edit "$TAG" --repo "$REPO" --draft=false
+            echo "Release $TAG published."
+          else
+            echo "Release $TAG is already published, skip --draft=false."
+          fi
