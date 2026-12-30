@@ -1,0 +1,17 @@
+{
+  "name": "Foliage",
+  "slug": "foliage",
+  "identifier": "com.mixsu.foliage",
+  "version": "0.1.0",
+  "out": "build",
+  "license": "AGPL-3.0-only",
+  "copyright": "© 2026 Foliage Contributors",
+  "icon": "resources/icon.png",
+  "updates": {
+    "publicKey": "gQL5uEARnhe73NplVqWJz4AD9m7MuRQRmQFKa7fPAr0=",
+    "github": "coder-xmtx/Foliage",
+    "tagPrefix": "v",
+    "changelog": "CHANGELOG.md",
+    "deltas": 2
+  }
+}
