@@ -1,6 +1,7 @@
 package main
 
 import (
+	"foliage/internal/shared/theme"
 	"log"
 
 	"github.com/egoist/mygo"
@@ -11,11 +12,18 @@ import (
 // app is the state the window shows, in signals: the elements that show
 // them change as they do.
 type app struct {
-	name  *ui.Signal[string]
-	count *ui.Signal[int]
+	name       *ui.Signal[string]
+	count      *ui.Signal[int]
+	appearance *ui.Signal[int]
 }
 
-func newApp() *app { return &app{name: ui.NewSignal(""), count: ui.NewSignal(0)} }
+func newApp(mode theme.Appearance) *app {
+	return &app{
+		name:       ui.NewSignal(""),
+		count:      ui.NewSignal(0),
+		appearance: ui.NewSignal(int(mode)),
+	}
+}
 
 var (
 	page  = s.Of(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(16), s.Padding(24))
@@ -25,6 +33,9 @@ var (
 
 // view makes the window's interface. It runs once, as the window opens.
 func (a *app) view() {
+
+	theme.Setup(ui.Current())
+
 	ui.Column().Style(page).Children(func() {
 		ui.Text("Foliage").Style(title)
 		ui.TextInput(a.name).Placeholder("Your name").Label("Name").Style(s.Width(240))
@@ -39,18 +50,25 @@ func (a *app) view() {
 			ui.Textf("%d", a.count).Style(s.FontSize(20), s.Width(48), s.TextAlign(s.Center))
 			ui.PrimaryButton("+").Style(s.Width(44)).OnClick(func() { a.count.Update(func(n int) int { return n + 1 }) })
 		})
+		ui.Segmented(a.appearance, "Light", "Dark", "System").Label("Appearance").OnChange(func() {
+			mode := theme.Appearance(a.appearance.Peek())
+			theme.Apply(mode)
+		})
 	})
 }
 
 func main() {
-	a := newApp()
+
+	mode := theme.AppearanceSystem
+
+	a := newApp(mode)
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
 			Title:     mygo.App.Name(),
 			Width:     1200,
 			Height:    800,
-			MinWidth:  320,
-			MinHeight: 280,
+			MinWidth:  600,
+			MinHeight: 400,
 			// Opens where the user left it last time.
 			StateKey: "main",
 			// The window shows the interface MyGo draws, not a web page.
